@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#eaf1ff">
+<meta name="description" content="Track how many energy drinks you crack open — caffeine stats, history and flavors.">
+<title>Red Bull Counter</title>
+
+<!-- PWA / installable -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="RB Counter">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800;900&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  :root{
+    --accent:#e5333f; --accent-dark:#c22c37;   /* red, readable on light */
+    --today:#2f6bff;                 /* current calendar date (blue) */
+    --screen-top:#eaf1ff; --screen-bot:#f7f9ff;
+    --text:#19233f; --dim:#5d6789; --faint:#a2abc4;
+    --card:#ffffff; --card-border:rgba(25,34,62,.10);
+    --nav-bg:#ffffff; --line:rgba(25,34,62,.10);
+    --pill:#eef2fb;                  /* small control backgrounds */
+  }
+  /* registered so the background can smoothly cross-fade between flavors */
+  @property --screen-top{syntax:'<color>';inherits:true;initial-value:#eaf1ff;}
+  @property --screen-bot{syntax:'<color>';inherits:true;initial-value:#f7f9ff;}
+  :root{transition:--screen-top .5s ease, --screen-bot .5s ease;}
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:#e9eff9;
+    font-family:'Barlow',sans-serif;color:var(--text);
+    -webkit-font-smoothing:antialiased;overscroll-behavior:none;
+  }
+  a{color:var(--accent);text-decoration:none;}
+  ::-webkit-scrollbar{display:none;}
+  .cond{font-family:'Barlow Condensed',sans-serif;}
+
+  /* ------- full-screen app shell ------- */
+  .screen{
+    position:fixed;inset:0;overflow:hidden;
+    background:radial-gradient(130% 90% at 50% 0%, #eef4ff 0%, #e4ecf9 100%);
+    display:flex;flex-direction:column;
+  }
+  /* flavor tint — only shown on Home so Log/Stats stay clean navy */
+  .flavor-bg{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;
+    transition:opacity .45s ease;}
+  .flavor-bg.on{opacity:1;}
+  /* background1 — smooth radial wash from the top (default) */
+  .screen[data-bg="bg1"] .flavor-bg{
+    background:radial-gradient(130% 90% at 50% 0%, var(--screen-top) 0%, var(--screen-bot) 100%);}
+  /* background2 — diagonal duotone sweep + spotlight aura behind the can */
+  .screen[data-bg="bg2"] .flavor-bg{
+    background:
+      radial-gradient(52% 34% at 50% 50%, var(--aura) 0%, transparent 72%),
+      linear-gradient(155deg, var(--screen-top) 0%, var(--screen-bot) 58%, #05060f 100%);}
+  /* background3 — flat matte, even flavor tint, no light/glow */
+  .screen[data-bg="bg3"] .flavor-bg{
+    background:linear-gradient(180deg, var(--bg-flat) 0%, var(--screen-bot) 100%);}
+  .screen[data-bg="bg3"] .glow{display:none;}
+  /* background4 — layered atmospheric gradient (deep, clean, no light) */
+  .screen[data-bg="bg4"] .flavor-bg{
+    background:linear-gradient(180deg, var(--bg-hi) 0%, var(--bg-mid) 40%, var(--bg-lo) 82%);}
+  .screen[data-bg="bg4"] .glow{display:none;}
+  .app{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;z-index:1;
+       background:transparent;overflow:hidden;padding-top:env(safe-area-inset-top,0px);padding-bottom:0;}
+  .stage{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;}
+  .view{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;
+        animation:rb-tab .22s ease-out both;}
+  .hidden{display:none!important;}
+
+  /* ------- HOME ------- */
+  .topbar{width:100%;display:flex;align-items:center;justify-content:space-between;padding:18px 20px 4px;}
+  .date{margin:0;font-size:11px;font-weight:700;letter-spacing:.18em;color:var(--dim);text-transform:uppercase;white-space:nowrap;}
+  .reset-mini{border:1px solid var(--line);background:rgba(25,34,62,.04);color:var(--dim);
+    font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:.14em;
+    text-transform:uppercase;padding:5px 13px;border-radius:999px;cursor:pointer;}
+  .reset-mini:active{background:rgba(25,34,62,.09);}
+  .count{font-size:120px;font-weight:900;letter-spacing:-.03em;line-height:1;color:var(--faint);transition:color .4s ease;}
+  .count.on{color:var(--flavor,var(--accent));}
+  .badge{margin:-2px 0 0;font-size:12px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:var(--faint);transition:color .4s ease;}
+  .badge.on{color:var(--flavor,var(--accent-dark));}
+  .canwrap{position:relative;flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;}
+  .glow{position:absolute;width:210px;height:210px;border-radius:50%;pointer-events:none;transition:background .4s ease;
+        background:radial-gradient(circle,var(--glow,rgba(232,0,28,.07)) 0%,transparent 70%);}
+  .canbtn{position:relative;width:230px;height:320px;border:none;background:none;padding:0;cursor:pointer;outline:none;display:block;-webkit-tap-highlight-color:transparent;}
+  can-3d{position:absolute;inset:0;width:100%;height:100%;}
+  .fx{position:absolute;inset:0;pointer-events:none;}
+  .tap-hint{margin:0;font-size:11px;font-weight:600;letter-spacing:.18em;color:var(--faint);text-transform:uppercase;}
+  .home-foot{padding-bottom:10px;display:flex;flex-direction:column;align-items:center;gap:8px;}
+  .dots{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:280px;padding:0 32px;}
+  .dot7{width:7px;height:7px;border-radius:50%;background:var(--flavor,var(--accent));}
+
+  /* ------- LOG / calendar ------- */
+  .cal{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:20px 16px 0;}
+  .cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;}
+  .navbtn{border:none;padding:8px;border-radius:999px;background:var(--pill);cursor:pointer;display:flex;}
+  .navbtn svg{width:16px;height:16px;}
+  .month{margin:0;font-size:22px;font-weight:800;letter-spacing:.04em;color:var(--text);text-transform:uppercase;}
+  .month-sub{margin:0;font-size:12px;font-weight:600;letter-spacing:.12em;color:var(--dim);}
+  .dow{display:grid;grid-template-columns:repeat(7,1fr);margin-bottom:4px;}
+  .dow div{text-align:center;font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--faint);}
+  .grid{display:grid;grid-template-columns:repeat(7,1fr);row-gap:4px;flex:1;overflow:auto;align-content:start;}
+  .cell{display:flex;flex-direction:column;align-items:center;padding:4px 0;}
+  .daycircle{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;}
+  .daycircle span{font-size:14px;}
+  .celldots{display:flex;gap:2px;margin-top:2px;height:4px;}
+  .celldot{width:4px;height:4px;border-radius:50%;}
+  .legend{display:flex;align-items:center;gap:16px;justify-content:center;padding:12px 0;border-top:1px solid var(--line);}
+  .legend .li{display:flex;align-items:center;gap:6px;}
+  .legend .sw{width:8px;height:8px;border-radius:50%;}
+  .legend span{font-size:11px;color:var(--dim);}
+
+  /* ------- STATS ------- */
+  .stats{flex:1;min-height:0;overflow:auto;padding:20px 18px 16px;}
+  .stats-head{display:flex;align-items:center;gap:12px;margin-bottom:18px;}
+  .stats h2{margin:0;font-size:22px;font-weight:800;letter-spacing:.04em;color:var(--text);text-transform:uppercase;}
+  .stats > * + *{margin-top:14px;}
+  .detail-btn{flex:none;width:36px;height:36px;border-radius:11px;border:1px solid var(--card-border);
+    background:var(--card);color:var(--dim);display:flex;align-items:center;justify-content:center;cursor:pointer;
+    box-shadow:0 2px 8px rgba(25,34,62,.06);-webkit-tap-highlight-color:transparent;}
+  .detail-btn:active{background:var(--pill);}
+  .detail-btn svg{width:18px;height:18px;}
+
+  /* ------- detailed stats page ------- */
+  .detail-page{position:absolute;inset:0;z-index:66;display:flex;flex-direction:column;
+    background:radial-gradient(130% 80% at 50% 0%, #eef4ff 0%, #e7edfa 100%);
+    transform:translateX(100%);transition:transform .3s cubic-bezier(.4,0,.2,1);}
+  .detail-page.on{transform:translateX(0);}
+  .detail-head{display:flex;align-items:center;gap:12px;padding:calc(env(safe-area-inset-top,0px) + 22px) 18px 12px;}
+  .detail-back{flex:none;width:38px;height:38px;border-radius:999px;border:1px solid var(--card-border);
+    background:var(--card);color:var(--text);display:flex;align-items:center;justify-content:center;cursor:pointer;}
+  .detail-back svg{width:18px;height:18px;}
+  .detail-title{margin:0;font-size:20px;font-weight:800;letter-spacing:.04em;color:var(--text);text-transform:uppercase;}
+  .detail-body{flex:1;min-height:0;overflow:auto;padding:6px 16px 24px;}
+  .d-sec{margin-top:16px;}
+  .d-sec-t{margin:0 0 10px;font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;}
+  .d-tot{display:grid;grid-template-columns:1fr 1fr 1fr;background:var(--card);border:1px solid var(--card-border);
+    border-radius:16px;overflow:hidden;}
+  .d-tot .cell2{padding:14px 12px;border-right:1px solid var(--card-border);}
+  .d-tot .cell2:last-child{border-right:none;}
+  .d-tot .k{margin:0 0 5px;font-size:9.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);}
+  .d-tot .v{margin:0;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:22px;line-height:1;color:var(--text);}
+  .d-tot .u{margin:3px 0 0;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);}
+  .d-flav{background:var(--card);border:1px solid var(--card-border);border-radius:14px;
+    display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:8px;}
+  .d-flav .sw{width:26px;height:26px;border-radius:8px;flex:none;box-shadow:0 0 0 2px rgba(25,34,62,.08);}
+  .d-flav .nm{flex:1;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:16px;
+    letter-spacing:.04em;text-transform:uppercase;color:var(--text);}
+  .d-flav .fig{text-align:right;}
+  .d-flav .fig b{display:block;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:16px;color:var(--text);line-height:1.05;}
+  .d-flav .fig span{font-size:10px;color:var(--dim);letter-spacing:.04em;}
+  .d-day{background:var(--card);border:1px solid var(--card-border);border-radius:14px;padding:12px 14px;margin-bottom:8px;}
+  .d-day-h{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;}
+  .d-day-h .dt{font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--text);text-transform:uppercase;}
+  .d-day-h .sm{font-size:11px;color:var(--dim);}
+  .d-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .d-chip{display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
+    background:rgba(25,34,62,.04);font-size:11px;font-weight:600;color:var(--text);}
+  .d-chip .cd{width:9px;height:9px;border-radius:50%;}
+  .d-empty{text-align:center;color:var(--dim);font-size:13px;padding:40px 0;}
+
+  /* one clean panel of 4 metrics split by hairline dividers (no box-in-box) */
+  .metrics{display:grid;grid-template-columns:1fr 1fr;background:var(--card);
+    border:1px solid var(--card-border);border-radius:18px;overflow:hidden;}
+  .metric{padding:17px 18px;}
+  .metric:nth-child(odd){border-right:1px solid var(--card-border);}
+  .metric:nth-child(-n+2){border-bottom:1px solid var(--card-border);}
+  .m-lbl{margin:0 0 9px;font-size:10px;font-weight:600;letter-spacing:.13em;
+    text-transform:uppercase;color:var(--dim);}
+  .m-val{margin:0;font-family:'Barlow Condensed',sans-serif;font-weight:700;
+    font-size:32px;line-height:.95;color:var(--text);letter-spacing:.005em;}
+  .m-unit{margin:5px 0 0;font-size:10px;font-weight:500;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--faint);}
+
+  .card{border-radius:18px;padding:17px 18px;background:var(--card);border:1px solid var(--card-border);}
+  .barrow{display:flex;justify-content:space-between;align-items:center;margin-bottom:11px;}
+  .barrow p{margin:0;font-size:12.5px;font-weight:500;color:var(--dim);letter-spacing:.01em;}
+  .chip{font-family:'Barlow Condensed',sans-serif;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;line-height:1;}
+  .track{height:9px;border-radius:999px;overflow:hidden;background:var(--pill);}
+  .fill{height:100%;border-radius:999px;transition:width .7s ease;}
+  .limit{margin:9px 0 0;font-size:10.5px;letter-spacing:.02em;color:var(--faint);}
+  .week-title{margin:0 0 16px;font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--dim);text-transform:uppercase;}
+  .week{display:flex;align-items:flex-end;gap:8px;height:96px;}
+  .wcol{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%;}
+  .wcount{font-size:10px;font-weight:700;}
+  .wbar{width:100%;border-radius:6px 6px 0 0;transition:height .5s ease;}
+  .wlabel{font-size:10px;font-weight:700;letter-spacing:.06em;}
+
+  /* ------- NAV ------- */
+  nav{width:100%;display:flex;align-items:stretch;background:var(--nav-bg);border-top:1px solid var(--line);
+      padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));}
+  nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+             padding:8px 0;border:none;background:none;cursor:pointer;color:var(--dim);}
+  nav button.active{color:var(--accent);}
+  nav svg{width:17px;height:17px;}
+  nav span{font-size:10px;font-weight:700;letter-spacing:normal;text-transform:uppercase;white-space:nowrap;}
+
+  /* ------- toast ------- */
+  .toast{position:absolute;left:50%;bottom:90px;transform:translate(-50%,10px);z-index:70;
+    max-width:80%;padding:10px 16px;border-radius:12px;background:rgba(255,255,255,.97);box-shadow:0 8px 24px rgba(25,34,62,.14);
+    border:1px solid var(--card-border);color:var(--text);font-size:12.5px;line-height:1.35;text-align:center;
+    opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;}
+  .toast.on{opacity:1;transform:translate(-50%,0);}
+
+  /* ------- flavor button + picker ------- */
+  .flavor-fab{position:absolute;right:8px;bottom:6px;z-index:6;display:flex;align-items:center;gap:8px;
+    padding:8px 13px;border-radius:999px;border:1px solid var(--card-border);
+    background:rgba(255,255,255,.9);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);cursor:pointer;
+    box-shadow:0 4px 14px rgba(25,34,62,.12);
+    font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:12px;letter-spacing:.1em;
+    text-transform:uppercase;color:var(--text);-webkit-tap-highlight-color:transparent;}
+  .flavor-fab:active{background:rgba(255,255,255,1);}
+  .flavor-fab .sw{width:12px;height:12px;border-radius:50%;box-shadow:0 0 0 2px rgba(25,34,62,.12);}
+  .flavor-fab.loading .sw{background:transparent!important;box-shadow:none;border:2px solid rgba(25,34,62,.25);
+    border-top-color:var(--text);animation:rb-spin .7s linear infinite;}
+  @keyframes rb-spin{to{transform:rotate(360deg)}}
+  .flavor-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px;max-height:44vh;overflow-y:auto;}
+  .flavor-opt{display:flex;align-items:center;gap:11px;padding:12px 13px;border-radius:13px;
+    background:rgba(25,34,62,.03);border:1px solid var(--card-border);cursor:pointer;
+    -webkit-tap-highlight-color:transparent;}
+  .flavor-opt.active{border-color:rgba(25,34,62,.28);background:rgba(25,34,62,.06);}
+  .flavor-opt .sw{width:20px;height:20px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(25,34,62,.12);}
+  .flavor-opt .nm{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:14px;
+    letter-spacing:.05em;text-transform:uppercase;color:var(--text);line-height:1;}
+
+  /* ------- day-detail bottom sheet ------- */
+  .sheet-back{position:absolute;inset:0;background:rgba(25,34,62,.28);opacity:0;pointer-events:none;
+    transition:opacity .2s;z-index:60;}
+  .sheet-back.on{opacity:1;pointer-events:auto;}
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:#ffffff;border-top:1px solid var(--line);
+    border-radius:24px 24px 0 0;padding:16px 20px calc(26px + env(safe-area-inset-bottom,0px));transform:translateY(115%);
+    transition:transform .3s cubic-bezier(.34,1.15,.64,1);z-index:61;box-shadow:0 -14px 44px rgba(25,34,62,.18);}
+  .sheet.on{transform:translateY(0);}
+  .sheet-grab{width:38px;height:4px;border-radius:2px;background:rgba(25,34,62,.18);margin:0 auto 14px;}
+  .sheet-date{margin:0;font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--dim);text-transform:uppercase;}
+  .sheet-cans{margin:3px 0 0;font-size:46px;font-weight:700;line-height:1;color:var(--text);}
+  .sheet-cans .u{font-size:15px;font-weight:700;color:var(--dim);margin-left:7px;letter-spacing:.06em;}
+  .sheet-row{display:flex;gap:10px;margin-top:15px;}
+  .sheet-stat{flex:1;background:rgba(25,34,62,.03);border:1px solid var(--card-border);border-radius:12px;padding:12px;}
+  .sheet-stat .k{margin:0 0 3px;font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.08em;}
+  .sheet-stat .v{margin:0;font-size:21px;font-weight:800;color:var(--accent);}
+  .sheet-close{margin-top:16px;width:100%;padding:11px;border:none;border-radius:12px;background:var(--pill);
+    color:var(--text);font-family:'Barlow Condensed',sans-serif;font-weight:700;letter-spacing:.1em;
+    text-transform:uppercase;font-size:13px;cursor:pointer;}
+  .cell.clickable{cursor:pointer;border-radius:10px;transition:background .15s;}
+  .cell.clickable:active{background:rgba(25,34,62,.05);}
+
+  /* ------- animations ------- */
+  @keyframes rb-open{0%{transform:scale(1) rotate(0)}15%{transform:scale(.93) rotate(-3deg)}35%{transform:scale(1.09) rotate(2deg)}55%{transform:scale(1.03) rotate(-1deg)}100%{transform:scale(1) rotate(0)}}
+  @keyframes rb-pop{0%{transform:scale(1)}40%{transform:scale(1.15)}70%{transform:scale(.97)}100%{transform:scale(1)}}
+  @keyframes rb-ring{0%{transform:translate(-50%,-50%) scale(.5);opacity:.6}100%{transform:translate(-50%,-50%) scale(2.8);opacity:0}}
+  @keyframes rb-fly{0%{transform:translateX(0) scale(0);opacity:0}45%{transform:translateX(52px) scale(1);opacity:1}100%{transform:translateX(88px) scale(.4);opacity:0}}
+  @keyframes rb-streak{0%{opacity:.7;transform:scaleX(1)}100%{opacity:0;transform:scaleX(.1)}}
+  @keyframes rb-tab{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+  .pop{animation:rb-pop .35s cubic-bezier(.34,1.56,.64,1);}
+</style>
+</head>
+<body>
+  <div class="screen">
+    <div class="flavor-bg" id="flavorBg"></div>
+
+    <div class="app">
+      <div class="stage">
+
+        <!-- ===================== HOME ===================== -->
+        <section class="view" id="home">
+          <div class="topbar">
+            <p class="date" id="dateLabel">—</p>
+            <button class="reset-mini" id="resetBtn">Reset</button>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:center;margin-top:4px;">
+            <div class="count cond" id="count">0</div>
+            <p class="badge cond" id="badge">TAP TO CRACK OPEN</p>
+          </div>
+          <div class="canwrap">
+            <div class="glow"></div>
+            <div class="fx" id="fx"></div>
+            <button class="canbtn" id="canBtn" aria-label="Crack open a can">
+              <can-3d accent="#e8001c" model-url="redbull-can.fbx?v=20" label-url="redbull-label.jpeg?v=20" normal-url="redbull-normal.jpeg?v=20" flavor-model="flavor-can.fbx?v=20" flavor-url="" crack-token="0"></can-3d>
+            </button>
+            <button class="flavor-fab" id="flavorFab" aria-label="Change flavor">
+              <span class="sw" id="fabSwatch"></span><span id="fabName">Flavor</span>
+            </button>
+          </div>
+          <div class="home-foot">
+            <p class="tap-hint cond" id="tapHint">Tap the can</p>
+            <div class="dots" id="dots"></div>
+          </div>
+        </section>
+
+        <!-- ===================== LOG ===================== -->
+        <section class="view hidden" id="log">
+          <div class="cal">
+            <div class="cal-head">
+              <button class="navbtn" id="prevMonth">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#5d6789" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div style="text-align:center">
+                <p class="month cond" id="monthName">MONTH</p>
+                <p class="month-sub cond" id="monthSub">—</p>
+              </div>
+              <button class="navbtn" id="nextMonth">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#d0d0d0" stroke-width="2" stroke-linecap="round" id="nextIcon"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            </div>
+            <div class="dow cond"><div>Su</div><div>Mo</div><div>Tu</div><div>We</div><div>Th</div><div>Fr</div><div>Sa</div></div>
+            <div class="grid" id="calGrid"></div>
+            <div class="legend">
+              <div class="li"><div class="sw" style="background:#e6a9b1"></div><span>1–2 cans</span></div>
+              <div class="li"><div class="sw" style="background:#c76f7b"></div><span>3–5 cans</span></div>
+              <div class="li"><div class="sw" style="background:#d8515c"></div><span>6+ cans</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== STATS ===================== -->
+        <section class="view hidden" id="stats">
+          <div class="stats">
+            <div class="stats-head">
+              <button class="detail-btn" id="detailBtn" aria-label="Detailed stats">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="18" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <h2 class="cond">Caffeine Stats</h2>
+            </div>
+            <div class="metrics" id="statGrid"></div>
+            <div class="card">
+              <div class="barrow">
+                <p id="todayLine">Today — 0mg caffeine</p>
+                <span class="chip cond" id="levelChip">NONE TODAY</span>
+              </div>
+              <div class="track"><div class="fill" id="levelFill" style="width:0%"></div></div>
+              <p class="limit" id="limitLine">Daily limit 400mg</p>
+            </div>
+            <div class="card">
+              <p class="week-title cond">Last 7 Days</p>
+              <div class="week" id="week"></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <nav>
+        <button id="tabHome" class="active" data-page="home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1H4a1 1 0 01-1-1V9.5z"/><path d="M9 21V12h6v9"/></svg>
+          <span>Home</span>
+        </button>
+        <button id="tabLog" data-page="log">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><circle cx="8" cy="16" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="16" r="1.2" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <span>Log</span>
+        </button>
+        <button id="tabStats" data-page="stats">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8h1a4 4 0 010 8h-1"/><path d="M2 8h16v9a4 4 0 01-4 4H6a4 4 0 01-4-4V8z"/><path d="M6 1v3M10 1v3M14 1v3"/></svg>
+          <span>Stats</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- day-detail bottom sheet -->
+    <div class="sheet-back" id="sheetBack"></div>
+    <div class="sheet" id="daySheet">
+      <div class="sheet-grab"></div>
+      <p class="sheet-date" id="sheetDate">—</p>
+      <p class="sheet-cans cond" id="sheetCans">0<span class="u">cans</span></p>
+      <div class="sheet-row">
+        <div class="sheet-stat"><p class="k">Caffeine</p><p class="v cond" id="sheetMg">0mg</p></div>
+        <div class="sheet-stat"><p class="k">Level</p><p class="v cond" id="sheetLevel">—</p></div>
+      </div>
+      <button class="sheet-close" id="sheetClose">Close</button>
+    </div>
+
+    <!-- flavor picker sheet -->
+    <div class="sheet-back" id="flavBack"></div>
+    <div class="sheet" id="flavorSheet">
+      <div class="sheet-grab"></div>
+      <p class="sheet-date">Choose your flavor</p>
+      <div class="flavor-grid" id="flavorGrid"></div>
+      <button class="sheet-close" id="flavClose">Close</button>
+    </div>
+
+    <!-- detailed stats page -->
+    <div class="detail-page" id="detailPage">
+      <div class="detail-head">
+        <button class="detail-back" id="detailBack" aria-label="Back">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <p class="detail-title cond">Detailed Stats</p>
+      </div>
+      <div class="detail-body" id="detailBody"></div>
+    </div>
+  </div>
+
+<!-- 3D can custom element (the "second file") -->
+<script src="./can-3d.js?v=20"></script>
+
+<script>
+(() => {
+  "use strict";
+  const ACCENT = "#e5333f", MG_PER_CAN = 80; // red (matches --accent)
+  const TODAY = "#2f6bff";                 // current calendar date highlight (blue)
+  const TXT = "#19233f", DIM = "#5d6789", FAINT = "#aab2c8"; // light-theme text tones
+  const ROSE = "#c76f7b", PINK = "#e6a9b1"; // calm intensity tints for dots/bars
+  // caffeine-level colours (shared by Stats meter + day sheet)
+  const LV_NONE = "#8b96c4", LV_MOD = "#5aa87c", LV_HIGH = "#c0855a", LV_VHIGH = ACCENT; // HIGH = raw, muted orange (green→orange→red)
+  const STORAGE_KEY = "rb_log";
+  // ---- colour helpers for flavor theming ----
+  const _rgb = (h) => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+  const mix = (a, b, t) => { const A=_rgb(a), B=_rgb(b); return "#"+A.map((v,i)=>Math.round(v*(1-t)+B[i]*t).toString(16).padStart(2,"0")).join(""); };
+  const rgba = (h, a) => { const c=_rgb(h); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
+  let flavorTheme = ACCENT;                 // current flavor accent (number, bubbles)
+  const $ = (id) => document.getElementById(id);
+  const todayKey = () => new Date().toISOString().slice(0,10);
+  const keyOf = (d) => d.toISOString().slice(0,10);
+
+  // ---------- state ----------
+  const FLOG_KEY = "rb_flog";                 // per-day flavor breakdown { date: { flavorId: count } }
+  const CAF_PER = MG_PER_CAN, TAU_PER = 1000; // per 250ml can: 80mg caffeine, 1000mg taurine
+  const raw = localStorage.getItem(STORAGE_KEY);
+  let log = {};                               // { date: totalCount }
+  let flog = {};                              // { date: { flavorId: count } }
+  try { log = JSON.parse(raw || "{}"); } catch { log = {}; }
+  try { flog = JSON.parse(localStorage.getItem(FLOG_KEY) || "{}"); } catch { flog = {}; }
+  // seed demo history into past days (never overwrites a day that already has data)
+  function seedHistory(withToday){
+    const seed = [0,1,2,4,5,8,9,11,15,18,22];
+    const amt  = [3,2,1,4,2,6,1,3,2,5,1];
+    const pool = ["classic","amber","yellow","red","seablue","green","purple","winter","summer","vanilla","white"];
+    seed.forEach((back,i)=>{
+      if (!withToday && back===0) return;                 // keep today's real count
+      const d=new Date(); d.setDate(d.getDate()-back); const k=keyOf(d);
+      if (log[k]) return;                                 // don't overwrite existing days
+      log[k]=amt[i];
+      const f1=pool[i % pool.length], f2=pool[(i+4) % pool.length];
+      const c1=Math.ceil(amt[i]/2), c2=amt[i]-c1;
+      flog[k]={}; flog[k][f1]=c1; if (c2>0) flog[k][f2]=(flog[k][f2]||0)+c2;
+    });
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(log)); localStorage.setItem(FLOG_KEY, JSON.stringify(flog)); } catch {}
+  }
+  const SEED_FLAG = "rb_seeded";
+  if (raw === null) {
+    seedHistory(true);                                    // brand-new install → full demo history
+    try { localStorage.setItem(SEED_FLAG, "1"); } catch {}
+  } else if (!localStorage.getItem(SEED_FLAG)) {
+    // existing install with no demo history yet → backfill past days once (keep today)
+    const pastDays = Object.keys(log).filter(k=>k!==todayKey() && log[k]>0).length;
+    if (pastDays === 0) seedHistory(false);
+    try { localStorage.setItem(SEED_FLAG, "1"); } catch {}
+  }
+  let page = "home", opening = false, pid = 0;
+  let viewMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+
+  const save = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(log)); localStorage.setItem(FLOG_KEY, JSON.stringify(flog)); } catch {} };
+  const dotColor = (n) => n<=2 ? PINK : n<=5 ? ROSE : ACCENT;
+
+  // ---------- crack sound (redbull_open.mp3, quietened) ----------
+  const CRACK_VOLUME = 0.35;                 // lower = quieter
+  const crackAudio = new Audio("redbull_open.mp3");
+  crackAudio.preload = "auto";
+  crackAudio.volume = CRACK_VOLUME;
+  function playOpenSound() {
+    try {
+      // clone so quick successive taps can overlap
+      const a = crackAudio.cloneNode();
+      a.volume = CRACK_VOLUME;
+      a.play().catch(() => {});
+    } catch {}
+  }
+
+  // ---------- crack action ----------
+  const can = document.querySelector("can-3d");
+  function crack() {
+    if (opening) return;
+    opening = true;
+    playOpenSound();
+    // fire 3D squash on the can
+    can && can.setAttribute("crack-token", String(++pid));
+
+    // burst particles + streaks in the fx layer
+    const fx = $("fx");
+    for (let i=0;i<10;i++){
+      const el=document.createElement("div");
+      const size=(4+Math.random()*6).toFixed(1), angle=Math.round(Math.random()*360);
+      el.style.cssText=`position:absolute;left:50%;top:44%;transform:rotate(${angle}deg);`;
+      const p=document.createElement("div");
+      const pcol = i<3 ? mix(flavorTheme,"#ffffff",0.4) : flavorTheme;   // bubbles in flavor colour
+      p.style.cssText=`width:${size}px;height:${size}px;border-radius:50%;background:${pcol};animation:rb-fly .62s ease-out forwards;`;
+      el.appendChild(p); fx.appendChild(el);
+      setTimeout(()=>el.remove(),700);
+    }
+    [-155,-130,-110,110,130,155].forEach((angle,i)=>{
+      const s=document.createElement("div");
+      s.style.cssText=`position:absolute;left:50%;top:50%;height:1.5px;width:${28+i*7}px;transform-origin:left center;transform:rotate(${angle}deg);border-radius:2px;background:linear-gradient(90deg,${rgba(flavorTheme,.7)},transparent);animation:rb-streak .4s ease-out forwards;`;
+      fx.appendChild(s); setTimeout(()=>s.remove(),450);
+    });
+    // expanding ring
+    const ring=document.createElement("div");
+    ring.style.cssText=`position:absolute;left:50%;top:50%;width:180px;height:180px;border-radius:50%;border:1.5px solid ${rgba(flavorTheme,.5)};animation:rb-ring .65s ease-out forwards;`;
+    fx.appendChild(ring); setTimeout(()=>ring.remove(),650);
+
+    setTimeout(()=>{ opening=false; }, 450);
+    setTimeout(()=>{
+      const k=todayKey(); log[k]=(log[k]||0)+1;
+      flog[k]=flog[k]||{}; flog[k][flavorId]=(flog[k][flavorId]||0)+1;   // record which flavor
+      save();
+      renderHome(true); renderCalendar(); renderStats();
+    }, 200);
+  }
+
+  // ---------- HOME ----------
+  function renderHome(animate) {
+    const c = log[todayKey()] || 0;
+    $("dateLabel").textContent = new Date().toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+    const countEl = $("count");
+    countEl.textContent = c;
+    countEl.classList.toggle("on", c>0);
+    if (animate){ countEl.classList.remove("pop"); void countEl.offsetWidth; countEl.classList.add("pop"); }
+
+    let badge="CANS TODAY";
+    if (c===0) badge="TAP TO CRACK OPEN";
+    else if (c===1) badge="FIRST ONE TODAY";
+    else if (c===5) badge="5 CANS — WIRED IN";
+    else if (c===10) badge="10 CANS — LEGENDARY";
+    else if (c===25) badge="25 CANS — UNSTOPPABLE";
+    else if (c%5===0) badge=c+" CANS";
+    const badgeEl=$("badge"); badgeEl.textContent=badge; badgeEl.classList.toggle("on",c>0);
+
+    $("tapHint").style.display = c===0 ? "block" : "none";
+    const dots=$("dots"); dots.innerHTML="";
+    const n=Math.min(c,24);
+    for (let i=0;i<n;i++){
+      const d=document.createElement("div"); d.className="dot7";
+      d.style.opacity = (0.7 + (i/Math.max(c,1))*0.3).toFixed(3);
+      dots.appendChild(d);
+    }
+  }
+
+  // ---------- CALENDAR ----------
+  function renderCalendar() {
+    const year=viewMonth.getFullYear(), month=viewMonth.getMonth();
+    const today=new Date();
+    const isCurrent = year===today.getFullYear() && month===today.getMonth();
+    const firstDay=new Date(year,month,1).getDay();
+    const dim=new Date(year,month+1,0).getDate();
+    const grid=$("calGrid"); grid.innerHTML=""; let monthTotal=0;
+
+    for (let i=0;i<firstDay;i++) grid.appendChild(document.createElement("div"));
+    for (let d=1;d<=dim;d++){
+      const k=`${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+      const count=log[k]||0; monthTotal+=count;
+      const isToday=isCurrent && d===today.getDate();
+      const cell=document.createElement("div"); cell.className="cell clickable";
+      const dd=d;
+      cell.addEventListener("click", ()=>openDay(year,month,dd));
+      const circle=document.createElement("div"); circle.className="daycircle";
+      circle.style.background = isToday ? TODAY : "transparent";
+      const span=document.createElement("span"); span.className="cond";
+      span.textContent=d;
+      span.style.color = isToday ? "#fff" : count>0 ? TXT : FAINT;
+      span.style.fontWeight = isToday ? 800 : count>0 ? 700 : 500;
+      circle.appendChild(span); cell.appendChild(circle);
+      const cd=document.createElement("div"); cd.className="celldots";
+      for (let i=0;i<Math.min(count,4);i++){
+        const dt=document.createElement("div"); dt.className="celldot";
+        dt.style.background=dotColor(count); cd.appendChild(dt);
+      }
+      cell.appendChild(cd); grid.appendChild(cell);
+    }
+    $("monthName").textContent = viewMonth.toLocaleDateString("en-US",{month:"long"});
+    $("monthSub").textContent = `${year} · ${monthTotal} CANS`;
+    $("nextIcon").setAttribute("stroke", isCurrent ? "#c2c8d8" : "#5d6789");
+  }
+
+  // ---------- STATS ----------
+  function renderStats() {
+    const entries=Object.entries(log);
+    const totalCans=entries.reduce((s,e)=>s+e[1],0);
+    const totalMg=totalCans*MG_PER_CAN;
+    const activeDays=entries.filter(e=>e[1]>0).length;
+    const avg=activeDays ? (totalCans/activeDays).toFixed(1) : "0.0";
+    let streak=0; const cur=new Date();
+    while ((log[keyOf(cur)]||0)>0){ streak++; cur.setDate(cur.getDate()-1); }
+    const c=log[todayKey()]||0, todayMg=c*MG_PER_CAN;
+
+    const cards=[
+      {label:"All-time cans", value:totalCans, unit:"cans"},
+      {label:"Total caffeine", value: totalMg>=1000 ? (totalMg/1000).toFixed(1)+"g" : totalMg+"mg", unit:""},
+      {label:"Daily average", value:avg, unit:"cans"},
+      {label:"Day streak", value:streak, unit: streak===1?"day":"days"},
+    ];
+    const g=$("statGrid"); g.innerHTML="";
+    cards.forEach(s=>{
+      const el=document.createElement("div"); el.className="metric";
+      el.innerHTML=`<p class="m-lbl">${s.label}</p><p class="m-val">${s.value}</p>`+
+                   (s.unit?`<p class="m-unit">${s.unit}</p>`:``);
+      g.appendChild(el);
+    });
+
+    let levelLabel="NONE TODAY", levelColor=LV_NONE, pct=0;
+    if (todayMg>0 && todayMg<=200){ levelLabel="MODERATE"; levelColor=LV_MOD; pct=todayMg/400; }
+    else if (todayMg>200 && todayMg<=400){ levelLabel="HIGH"; levelColor=LV_HIGH; pct=todayMg/400; }
+    else if (todayMg>400){ levelLabel="VERY HIGH"; levelColor=LV_VHIGH; pct=1; }
+    $("todayLine").textContent=`Today — ${todayMg}mg caffeine`;
+    const chip=$("levelChip"); chip.textContent=levelLabel; chip.style.color=levelColor; chip.style.background="none";
+    const fill=$("levelFill"); fill.style.width=Math.min(pct*100,100)+"%"; fill.style.background=levelColor;
+    $("limitLine").textContent=`Daily limit 400mg · ${c} can${c!==1?"s":""} × ${MG_PER_CAN}mg`;
+
+    const week=Array.from({length:7},(_,i)=>{
+      const d=new Date(); d.setDate(d.getDate()-(6-i));
+      return { count:log[keyOf(d)]||0, label:d.toLocaleDateString("en-US",{weekday:"short"}).slice(0,2), isToday:i===6 };
+    });
+    const maxWeek=Math.max(...week.map(d=>d.count),1);
+    const w=$("week"); w.innerHTML="";
+    week.forEach(d=>{
+      const barColor = d.isToday ? ACCENT : d.count>0 ? ROSE : "rgba(25,34,62,.08)";
+      const labelColor = d.isToday ? ACCENT : DIM;
+      const h = d.count===0 ? 4 : Math.max((d.count/maxWeek)*66,10);
+      const col=document.createElement("div"); col.className="wcol";
+      col.innerHTML=`<span class="wcount cond" style="color:${labelColor}">${d.count>0?d.count:""}</span>`+
+                    `<div class="wbar" style="height:${h}px;background:${barColor}"></div>`+
+                    `<span class="wlabel cond" style="color:${labelColor}">${d.label}</span>`;
+      w.appendChild(col);
+    });
+  }
+
+  // ---------- day-detail sheet ----------
+  function levelFor(mg){
+    if (mg<=0)   return { label:"NONE",      color:LV_NONE };
+    if (mg<=200) return { label:"MODERATE",  color:LV_MOD };
+    if (mg<=400) return { label:"HIGH",      color:LV_HIGH };
+    return               { label:"VERY HIGH",color:LV_VHIGH };
+  }
+  function openDay(y,m,d){
+    const k=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+    const count=log[k]||0, mg=count*MG_PER_CAN;
+    const dateObj=new Date(y,m,d);
+    $("sheetDate").textContent=dateObj.toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric"});
+    $("sheetCans").innerHTML=`${count}<span class="u">can${count!==1?"s":""}</span>`;
+    $("sheetMg").textContent = mg>=1000 ? (mg/1000).toFixed(1)+"g" : mg+"mg";
+    const lv=levelFor(mg), lvl=$("sheetLevel"); lvl.textContent=lv.label; lvl.style.color=lv.color;
+    $("daySheet").classList.add("on"); $("sheetBack").classList.add("on");
+  }
+  function closeDay(){ $("daySheet").classList.remove("on"); $("sheetBack").classList.remove("on"); }
+
+  // ---------- reset ----------
+  function resetAll(){
+    const k=todayKey();
+    if (!(log[k]>0)) return;                 // nothing logged today
+    if (!confirm("Reset today's count?")) return;
+    delete log[k]; delete flog[k]; save();   // only today, history stays intact
+    renderHome(true); renderCalendar(); renderStats();
+    closeDay();
+  }
+
+  // ---------- detailed stats ----------
+  const fMeta = (id) => FLAVORS.find(x=>x.id===id) || { name:id, sw:"#9aa3bb" };
+  const fmtMg = (mg) => mg>=1000 ? (mg/1000).toFixed(mg%1000?1:0)+" g" : mg+" mg";
+  function renderDetail(){
+    // aggregate by flavor
+    const byF={};
+    Object.keys(flog).forEach(k=>{ const d=flog[k]; for(const fid in d) byF[fid]=(byF[fid]||0)+d[fid]; });
+    const totalCans = Object.values(log).reduce((s,n)=>s+n,0);
+    const trackedCans = Object.values(byF).reduce((s,n)=>s+n,0);
+    const untracked = Math.max(0, totalCans - trackedCans);
+    if (untracked>0) byF.__other = (byF.__other||0) + untracked;
+
+    let html = "";
+    // totals
+    html += `<div class="d-tot">
+      <div class="cell2"><p class="k">Total cans</p><p class="v">${totalCans}</p><p class="u">cans</p></div>
+      <div class="cell2"><p class="k">Caffeine</p><p class="v">${fmtMg(totalCans*CAF_PER)}</p><p class="u">total</p></div>
+      <div class="cell2"><p class="k">Taurine</p><p class="v">${fmtMg(totalCans*TAU_PER)}</p><p class="u">total</p></div>
+    </div>`;
+
+    // by flavor
+    const rows = Object.entries(byF).sort((a,b)=>b[1]-a[1]);
+    html += `<div class="d-sec"><p class="d-sec-t">By flavor</p>`;
+    if (!rows.length) html += `<p class="d-empty">No cans logged yet.</p>`;
+    rows.forEach(([fid,n])=>{
+      const meta = fid==="__other" ? {name:"Unspecified", sw:"#9aa3bb"} : fMeta(fid);
+      html += `<div class="d-flav">
+        <span class="sw" style="background:${meta.sw}"></span>
+        <span class="nm">${meta.name}</span>
+        <span class="fig"><b>${n} can${n!==1?"s":""}</b><span>${fmtMg(n*CAF_PER)} caff · ${fmtMg(n*TAU_PER)} taurine</span></span>
+      </div>`;
+    });
+    html += `</div>`;
+
+    // by day (newest first)
+    const days = Object.keys(log).filter(k=>log[k]>0).sort().reverse();
+    html += `<div class="d-sec"><p class="d-sec-t">By day</p>`;
+    if (!days.length) html += `<p class="d-empty">No days logged yet.</p>`;
+    days.forEach(k=>{
+      const total = log[k];
+      const dObj = new Date(k+"T00:00:00");
+      const dLabel = dObj.toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric"});
+      const dayFl = flog[k] || {};
+      const chips = Object.entries(dayFl).sort((a,b)=>b[1]-a[1]).map(([fid,n])=>{
+        const meta=fMeta(fid);
+        return `<span class="d-chip"><span class="cd" style="background:${meta.sw}"></span>${meta.name} ×${n}</span>`;
+      }).join("");
+      const tracked = Object.values(dayFl).reduce((s,n)=>s+n,0);
+      const extra = total-tracked;
+      const extraChip = extra>0 ? `<span class="d-chip"><span class="cd" style="background:#9aa3bb"></span>Unspecified ×${extra}</span>` : "";
+      html += `<div class="d-day">
+        <div class="d-day-h"><span class="dt">${dLabel}</span><span class="sm">${total} can${total!==1?"s":""} · ${fmtMg(total*CAF_PER)} caff · ${fmtMg(total*TAU_PER)} taurine</span></div>
+        <div class="d-chips">${chips||extraChip||'<span class="d-chip">—</span>'}${chips?extraChip:""}</div>
+      </div>`;
+    });
+    html += `</div>`;
+
+    $("detailBody").innerHTML = html;
+  }
+  function openDetail(){ renderDetail(); $("detailPage").classList.add("on"); }
+  function closeDetail(){ $("detailPage").classList.remove("on"); }
+
+  // ---------- flavors ----------
+  //  sw = picker swatch,  theme = vivid accent used for number/bubbles/background tint
+  //  sw = picker swatch,  theme = accent (number/dots) — deep enough to read on the light background
+  const FLAVORS = [
+    { id:"classic", name:"Original", sw:"#2f6bff", theme:"#2f6bff", url:"" },
+    { id:"amber",   name:"Amber",    sw:"#f07818", theme:"#e8791a", url:"flavors/original.png" },
+    { id:"yellow",  name:"Yellow",   sw:"#f0c000", theme:"#f2be00", url:"flavors/yellow.png" },
+    { id:"purple",  name:"Purple",   sw:"#7a2e96", theme:"#8f3fd6", url:"flavors/purple.png" },
+    { id:"seablue", name:"Sea Blue", sw:"#0d8ad6", theme:"#0f8fe0", url:"flavors/seablue.png" },
+    { id:"summer",  name:"Summer",   sw:"#63a80f", theme:"#5ca000", url:"flavors/summer.png" },
+    { id:"winter",  name:"Winter",   sw:"#b31e4d", theme:"#d63a68", url:"flavors/winter.png" },
+    { id:"vanilla", name:"Vanilla",  sw:"#48a8c0", theme:"#1f9fbe", url:"flavors/vanilla.png" },
+    { id:"red",     name:"Red",      sw:"#e01020", theme:"#e00818", url:"flavors/red.png" },
+    { id:"green",   name:"Green",    sw:"#12a24e", theme:"#10a85a", url:"flavors/green.png" },
+    { id:"white",   name:"White",    sw:"#e6e8ec", theme:"#5b83c4", url:"flavors/white.png" },
+  ];
+  let flavorId = "classic";
+  try { flavorId = localStorage.getItem("rb_flavor") || "classic"; } catch {}
+  if (!FLAVORS.some(f=>f.id===flavorId)) flavorId = "classic";
+
+  function applyFlavor(id, persist){
+    const f = FLAVORS.find(x=>x.id===id) || FLAVORS[0];
+    flavorId = f.id;
+    if (can) can.setAttribute("flavor-url", f.url);
+    $("fabSwatch").style.background = f.sw;
+    $("fabName").textContent = f.name;
+    if (persist){ try { localStorage.setItem("rb_flavor", f.id); } catch {} }
+    document.querySelectorAll(".flavor-opt").forEach(el=>el.classList.toggle("active", el.dataset.id===f.id));
+
+    // ---- theme the home screen to the flavor ----
+    flavorTheme = f.theme || f.sw;
+    const root = document.documentElement.style;
+    root.setProperty("--flavor", flavorTheme);                          // main number
+    // SOFT LIGHT theme — pastel flavor tint fading to near-white (airy, bright)
+    root.setProperty("--screen-top", mix(flavorTheme, "#ffffff", 0.74));
+    root.setProperty("--screen-bot", mix(flavorTheme, "#ffffff", 0.95));
+    root.setProperty("--glow", rgba(flavorTheme, 0.10));
+    root.setProperty("--aura", rgba(flavorTheme, 0.16));
+    root.setProperty("--bg-flat", mix(flavorTheme, "#ffffff", 0.86));
+    // bg4 — soft layered pastel: gentle flavor sky at top → near white at bottom
+    root.setProperty("--bg-hi",  mix(flavorTheme, "#ffffff", 0.64));
+    root.setProperty("--bg-mid", mix(flavorTheme, "#ffffff", 0.83));
+    root.setProperty("--bg-lo",  mix(flavorTheme, "#ffffff", 0.96));
+    // tint the phone status bar (Android/PWA) to match the flavor
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", mix(flavorTheme, "#ffffff", 0.80));
+  }
+  function buildFlavorGrid(){
+    const g=$("flavorGrid"); g.innerHTML="";
+    FLAVORS.forEach(f=>{
+      const el=document.createElement("div");
+      el.className="flavor-opt"+(f.id===flavorId?" active":""); el.dataset.id=f.id;
+      el.innerHTML=`<span class="sw" style="background:${f.sw}"></span><span class="nm">${f.name}</span>`;
+      el.addEventListener("click", ()=>{ applyFlavor(f.id, true); closeFlavor(); });
+      g.appendChild(el);
+    });
+  }
+  function openFlavor(){ buildFlavorGrid(); $("flavorSheet").classList.add("on"); $("flavBack").classList.add("on"); }
+  function closeFlavor(){ $("flavorSheet").classList.remove("on"); $("flavBack").classList.remove("on"); }
+
+  // ---------- navigation ----------
+  function show(p){
+    page=p; closeDay(); closeFlavor(); closeDetail();
+    $("flavorBg").classList.toggle("on", p==="home");   // flavor tint only on Home
+    ["home","log","stats"].forEach(id=>$(id).classList.toggle("hidden", id!==p));
+    $("tabHome").classList.toggle("active", p==="home");
+    $("tabLog").classList.toggle("active", p==="log");
+    $("tabStats").classList.toggle("active", p==="stats");
+    if (p==="home") renderHome(false);
+    if (p==="log") renderCalendar();
+    if (p==="stats") renderStats();
+  }
+
+  // ---------- wire up ----------
+  $("canBtn").addEventListener("click", crack);
+  $("resetBtn").addEventListener("click", resetAll);
+  $("sheetClose").addEventListener("click", closeDay);
+  $("sheetBack").addEventListener("click", closeDay);
+  $("flavorFab").addEventListener("click", openFlavor);
+  $("flavClose").addEventListener("click", closeFlavor);
+  $("flavBack").addEventListener("click", closeFlavor);
+  $("detailBtn").addEventListener("click", openDetail);
+  $("detailBack").addEventListener("click", closeDetail);
+  can && can.addEventListener("flavor-loading", ()=>$("flavorFab").classList.add("loading"));
+  can && can.addEventListener("flavor-ready", ()=>$("flavorFab").classList.remove("loading"));
+  can && can.addEventListener("flavor-error", (e)=>{
+    $("flavorFab").classList.remove("loading");
+    window.__flavorError = (e.detail && e.detail.error) || "unknown";
+    showToast("Flavor 3D model couldn’t load — staying on Original");
+  });
+  function showToast(msg){
+    let t=$("toast"); if(!t){ t=document.createElement("div"); t.id="toast"; t.className="toast"; document.querySelector(".screen").appendChild(t); }
+    t.textContent=msg; t.classList.add("on");
+    clearTimeout(showToast._t); showToast._t=setTimeout(()=>t.classList.remove("on"), 3200);
+  }
+  $("tabHome").addEventListener("click", ()=>show("home"));
+  $("tabLog").addEventListener("click", ()=>show("log"));
+  $("tabStats").addEventListener("click", ()=>show("stats"));
+  $("prevMonth").addEventListener("click", ()=>{ viewMonth=new Date(viewMonth.getFullYear(),viewMonth.getMonth()-1,1); renderCalendar(); });
+  $("nextMonth").addEventListener("click", ()=>{
+    const t=new Date();
+    if (!(viewMonth.getFullYear()===t.getFullYear() && viewMonth.getMonth()===t.getMonth()))
+      { viewMonth=new Date(viewMonth.getFullYear(),viewMonth.getMonth()+1,1); renderCalendar(); }
+  });
+
+  // ---------- background style (bg1 = radial wash, bg2 = diagonal + aura) ----------
+  let bgStyle = "bg4";                       // active style
+  try { bgStyle = localStorage.getItem("rb_bg") || "bg4"; } catch {}
+  function setBackground(n){                  // call setBackground(1) or setBackground(2) in console
+    bgStyle = "bg" + n;
+    document.querySelector(".screen").dataset.bg = bgStyle;
+    try { localStorage.setItem("rb_bg", bgStyle); } catch {}
+  }
+  window.setBackground = setBackground;
+  document.querySelector(".screen").dataset.bg = bgStyle;
+
+  // initial paint
+  applyFlavor(flavorId, false);
+  renderHome(false); renderCalendar(); renderStats(); show("home");
+})();
+</script>
+
+<!-- PWA: register the service worker so the app installs & runs offline -->
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW register failed:", e));
+    });
+  }
+  // Capture Android's install prompt so we can offer "Add to Home Screen".
+  let __deferredPrompt = null;
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    __deferredPrompt = e;
+    window.installApp = async () => {
+      if (!__deferredPrompt) return;
+      __deferredPrompt.prompt();
+      await __deferredPrompt.userChoice;
+      __deferredPrompt = null;
+    };
+  });
+</script>
+</body>
+</html>
